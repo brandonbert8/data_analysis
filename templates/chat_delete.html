@@ -1,0 +1,5 @@
+{% extends 'base.html' %}
+{% from 'macros.html' import icon, csrf %}
+{% block content %}
+<section class="panel confirmation"><span class="empty-symbol danger">{{ icon('trash', 30) }}</span><h1 id="contenido" tabindex="-1">Eliminar conversación</h1><p>Se eliminarán «{{ conversation.title }}», sus mensajes y las fuentes guardadas. Esta acción no se puede deshacer.</p><form action="{{ url_for('chat.delete', ident=conversation.id) }}" method="post">{{ csrf(csrf_token) }}<div class="actions"><a class="button secondary" href="{{ url_for('chat.conversation', ident=conversation.id) }}">Conservar conversación</a><button class="button destructive" type="submit">Eliminar conversación</button></div></form></section>
+{% endblock %}

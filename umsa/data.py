@@ -311,10 +311,10 @@ def rigor_score(
 
 def verdict(score: float, missing: list[str]) -> str:
     if score >= 72 and not missing:
-        return "SÓLIDO / LISTO PARA DEFENSA (Nivel Top 25% UMSA)"
+        return "Estructura y métricas favorables"
     if score >= 60 and len(missing) <= 1:
-        return "ACEPTABLE CON OBSERVACIONES MENORES (Nivel Estándar UMSA)"
-    return "POBRE / DEFICIENTE (Requiere reestructuración antes de entrega)"
+        return "Con observaciones"
+    return "Revisión prioritaria"
 
 
 def diagnostics(
@@ -330,7 +330,8 @@ def diagnostics(
     messages: list[str] = []
     if missing:
         messages.append(
-            f"ESTRUCTURA INCOMPLETA: faltan {len(missing)} secciones reglamentarias ({', '.join(missing)})."
+            f"No se detectaron {len(missing)} secciones ({', '.join(missing)}). "
+            "Comprueba si están presentes con otros encabezados o si la extracción las omitió."
         )
 
     def p(metric: str, key: str, default: float = 0.0) -> float:
@@ -338,30 +339,37 @@ def diagnostics(
 
     if total_citations < p("total_citas_detectadas", "p25"):
         messages.append(
-            f"SUSTENTO BIBLIOGRÁFICO POBRE: {total_citations} citas detectadas; el percentil 25 del "
-            f"corpus tiene {int(p('total_citas_detectadas', 'p25'))} y la mediana "
-            f"{int(p('total_citas_detectadas', 'p50'))}."
+            f"Se detectaron {total_citations} patrones de citas, por debajo del percentil 25 del corpus "
+            f"({int(p('total_citas_detectadas', 'p25'))}; mediana: {int(p('total_citas_detectadas', 'p50'))}). "
+            "Revisa el formato de las citas y su correspondencia con las referencias."
         )
     if not np.isnan(coherence_applicative) and coherence_applicative < p("coh_obj_apl_v2", "p25"):
         messages.append(
-            f"BAJA COHERENCIA TÉCNICA ({coherence_applicative:.2f} vs. mediana "
-            f"{p('coh_obj_apl_v2', 'p50'):.2f}): el marco aplicativo no responde con claridad a los objetivos."
+            f"La coherencia léxica calibrada entre objetivos y desarrollo es {coherence_applicative:.2f} "
+            f"(mediana del corpus: {p('coh_obj_apl_v2', 'p50'):.2f}). "
+            "Contrasta los fragmentos y verifica cómo el desarrollo responde a los objetivos."
         )
     if not np.isnan(coherence_conclusions) and coherence_conclusions < p("coh_obj_con_v2", "p25"):
         messages.append(
-            f"CONCLUSIONES DESCONECTADAS ({coherence_conclusions:.2f} vs. mediana "
-            f"{p('coh_obj_con_v2', 'p50'):.2f}): no se evidencia el cierre de los objetivos."
+            f"La coherencia léxica calibrada entre objetivos y conclusiones es {coherence_conclusions:.2f} "
+            f"(mediana del corpus: {p('coh_obj_con_v2', 'p50'):.2f}). "
+            "Revisa si las conclusiones explican el cumplimiento de cada objetivo."
         )
     if pages < p("num_paginas", "p25"):
         messages.append(
-            f"EXTENSIÓN INSUFICIENTE ({pages} páginas): por debajo del percentil 25 "
-            f"({int(p('num_paginas', 'p25'))} páginas)."
+            f"El documento tiene {pages} páginas, por debajo del percentil 25 del corpus "
+            f"({int(p('num_paginas', 'p25'))}). Comprueba si el archivo está completo; "
+            "la extensión por sí sola no determina su calidad."
         )
     if not np.isnan(burstiness) and burstiness < 10.5:
         messages.append(
-            f"ALERTA ESTILOMÉTRICA (burstiness={burstiness:.2f}): redacción excesivamente uniforme; "
-            f"el estándar humano del corpus ronda {p('burstiness_oraciones', 'p50'):.2f}."
+            f"La variación en longitud de oraciones es {burstiness:.2f} "
+            f"(mediana del corpus: {p('burstiness_oraciones', 'p50'):.2f}). "
+            "Verifica la segmentación del texto antes de interpretar este dato. No permite identificar su autoría."
         )
+    if np.isnan(coherence_applicative) or np.isnan(coherence_conclusions):
+        messages.append("No se extrajo suficiente texto para una o ambas métricas de coherencia. "
+                        "Comprueba las secciones en el PDF; los valores no disponibles aportan cero al índice.")
     return messages
 
 

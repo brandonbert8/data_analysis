@@ -1,3 +1,3 @@
-"""Auditor académico UMSA, independiente de la interfaz Streamlit."""
+"""Motor de revisión documental de UMSA Auditor."""
 
-PIPELINE_VERSION = 1
+PIPELINE_VERSION = 2

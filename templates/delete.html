@@ -1,0 +1,5 @@
+{% extends 'base.html' %}
+{% from 'macros.html' import icon, csrf %}
+{% block content %}
+<section class="panel confirmation"><span class="empty-symbol danger">{{ icon('trash', 30) }}</span><h1 id="contenido" tabindex="-1">Eliminar este informe</h1><p>Se eliminarán el informe de <strong>{{ record.payload.archivo }}</strong> y sus notas de revisión. Esta acción no se puede deshacer.</p><form action="{{ url_for('delete_report', ident=record.id) }}" method="post">{{ csrf(csrf_token) }}<div class="actions"><a class="button secondary" href="{{ url_for('report', ident=record.id) }}">Conservar informe</a><button class="button destructive" type="submit">Eliminar informe</button></div></form></section>
+{% endblock %}

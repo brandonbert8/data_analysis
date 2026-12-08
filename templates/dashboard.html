@@ -1,0 +1,23 @@
+{% extends 'base.html' %}
+{% from 'macros.html' import icon, report_rows %}
+{% block content %}
+<div class="page-heading dashboard-heading">
+  <div><p class="eyebrow">DEL DOCUMENTO A LA EVIDENCIA</p><h1 id="contenido" tabindex="-1">Una revisión clara.<br>Un documento mejor.</h1><p class="lead">Identifica qué está completo y qué necesita atención<br class="desktop-break"> antes de la siguiente entrega.</p></div>
+  <a class="button primary" href="{{ url_for('new_audit') }}">{{ icon('plus') }} Analizar documento</a>
+</div>
+<div class="stat-grid">
+  <article class="stat-card"><div><span>Informes generados</span>{{ icon('file') }}</div><strong>{{ total }}</strong><p>Tu historial de análisis</p></article>
+  <article class="stat-card"><div><span>Pendientes de revisión</span>{{ icon('clock') }}</div><strong>{{ pending }}</strong><p>Para tu siguiente lectura</p></article>
+  <article class="stat-card"><div><span>Revisados</span>{{ icon('check') }}</div><strong>{{ reviewed }}</strong><p>Con revisión marcada por ti</p></article>
+</div>
+<div class="dashboard-grid">
+  <section class="panel recent-panel">
+    <div class="panel-heading"><div><h2>Informes recientes</h2><p>Retoma tu última revisión.</p></div><a class="text-link" href="{{ url_for('history') }}">Ver historial</a></div>
+    {% if rows %}{{ report_rows(rows) }}{% else %}
+    <div class="empty-state"><span class="empty-symbol">{{ icon('file', 34) }}</span><h3>Tu primer informe empieza aquí</h3><p>Sube una tesis en PDF. Obtendrás un resumen<br> con hallazgos y evidencia para revisar.</p><a class="button secondary" href="{{ url_for('new_audit') }}">Crear mi primer informe</a></div>
+    {% endif %}
+  </section>
+  <aside class="reference-card"><span class="reference-icon">{{ icon('book', 28) }}</span><p class="eyebrow">UN PUNTO DE COMPARACIÓN</p><h2>{{ stats.size }} tesis.<br>Más contexto.</h2><p>Compara las métricas de tu documento con el corpus de Informática de la UMSA y consulta trabajos relacionados.</p><a class="button secondary" href="{{ url_for('library') }}">Explorar biblioteca</a><div class="reference-foot">Corpus de referencia disponible localmente</div></aside>
+</div>
+<section class="workflow"><div><p class="eyebrow">UNA LECTURA ENFOCADA</p><h2>Lo esencial para revisar mejor</h2></div><div class="workflow-items"><article>{{ icon('layers', 24) }}<h3>Estructura</h3><p>Presencia de las ocho secciones del documento.</p></article><article>{{ icon('book', 24) }}<h3>Sustento</h3><p>Patrones de citas y referencias del corpus.</p></article><article>{{ icon('chart', 24) }}<h3>Coherencia</h3><p>Relación entre objetivos, desarrollo y conclusiones.</p></article></div></section>
+{% endblock %}

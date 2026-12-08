@@ -1,0 +1,4 @@
+{% extends 'base.html' %}
+{% block content %}
+<section class="panel confirmation"><p class="eyebrow">SOLICITUD {{ code }}</p><h1 id="contenido" tabindex="-1">No pudimos continuar.</h1><p>{{ message }}</p><div class="actions"><a class="button primary" href="{{ url_for('new_audit') }}">Analizar documento</a><a class="button secondary" href="{{ url_for('dashboard') }}">Volver al inicio</a></div></section>
+{% endblock %}

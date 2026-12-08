@@ -8,7 +8,6 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-import requests
 from pypdf import PdfReader
 
 from umsa.data import (
@@ -38,6 +37,10 @@ def read_pdf(source: str | Path | bytes | BytesIO) -> tuple[str, int]:
         reader = PdfReader(source)
     else:
         reader = PdfReader(str(source))
+    if reader.is_encrypted:
+        raise ValueError("El PDF está protegido. Sube una copia sin contraseña.")
+    if len(reader.pages) > 1000:
+        raise ValueError("El documento supera el límite de 1.000 páginas.")
     pages = []
     for page in reader.pages:
         try:
@@ -56,6 +59,8 @@ def audit_document(
 ) -> dict:
     """Calcula el informe completo de un documento sin depender de Colab."""
     text, pages = read_pdf(source)
+    if pages == 0 or len(text.strip()) < 200:
+        raise ValueError("No se pudo extraer suficiente texto. Sube un PDF con texto seleccionable o aplica OCR antes.")
     presence = structure_presence(text)
     missing = [SECTION_LABELS[key] for key, present in presence.items() if not present]
 
@@ -158,6 +163,8 @@ def extract_keywords(text: str, top_n: int = 4) -> str:
 
 def openalex_search(text: str, top_n: int = 3, timeout: int = 10) -> tuple[str, list[dict]]:
     """Consulta OpenAlex para contrastar el documento con literatura abierta."""
+    import requests
+
     query = extract_keywords(text)
     params = {"search": query, "per-page": top_n, "sort": "relevance_score:desc"}
     headers = {"User-Agent": "UMSA-Auditor-Academico/1.0 (mailto:investigacion.informatica@umsa.bo)"}

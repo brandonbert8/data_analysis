@@ -1,0 +1,83 @@
+{% extends 'base.html' %}
+{% from 'macros.html' import icon, csrf %}
+{% block content %}
+<div class="page-heading chat-heading">
+  <div><p class="eyebrow">PREGUNTA. CONTRASTA. COMPRENDE.</p><h1 id="contenido" tabindex="-1">Asistente IA</h1><p class="lead">Conversa sobre las tesis y los datos, con fuentes para verificar cada respuesta.</p></div>
+  {% if conversation %}<div class="actions"><a class="button secondary" href="{{ url_for('chat.export', ident=conversation.id) }}">{{ icon('download') }} Exportar chat</a><a class="button primary" href="{{ url_for('chat.home') }}">{{ icon('plus') }} Nueva conversación</a></div>{% endif %}
+</div>
+<div class="chat-layout">
+  <aside class="panel chat-history">
+    <div class="panel-heading"><h2>Conversaciones</h2></div>
+    <a class="button secondary chat-new" href="{{ url_for('chat.home') }}">{{ icon('plus', 18) }} Nuevo chat</a>
+    <nav aria-label="Conversaciones guardadas" class="conversation-list">
+      {% for item in recent %}
+      <a href="{{ url_for('chat.conversation', ident=item.id) }}" {% if conversation and item.id == conversation.id %}aria-current="page"{% endif %}>
+        <span>{{ item.title }}</span><small>{{ item.updated_at|localdate }} · {{ 'Evidencia local' if item.search_only else 'IA' }}</small>
+      </a>
+      {% else %}<p class="chat-history-empty">Tus conversaciones aparecerán aquí después de enviar la primera pregunta.</p>{% endfor %}
+    </nav>
+    {% if recent_pages > 1 %}<nav class="chat-history-pages" aria-label="Más conversaciones">{% if recent_page > 1 %}<a href="{{ url_for('chat.home', pagina=recent_page-1) }}">Anteriores</a>{% endif %}<span>{{ recent_page }} / {{ recent_pages }}</span>{% if recent_page < recent_pages %}<a href="{{ url_for('chat.home', pagina=recent_page+1) }}">Siguientes</a>{% endif %}</nav>{% endif %}
+  </aside>
+  <section class="panel chat-workspace">
+    {% if conversation %}
+    <header class="chat-thread-heading"><h2>{{ conversation.title }}</h2><p>{{ 'Sólo buscar evidencia · sin generación de IA' if conversation.search_only else 'Respuestas con IA y herramientas de consulta' }}<br>{{ conversation.filename or scopes[conversation.scope] }}</p></header>
+    {% else %}
+    <div class="chat-welcome"><span class="empty-symbol">{{ icon('chat', 30) }}</span><h2>¿Qué quieres conocer del repositorio?</h2><p>Consulta estadísticas, compara trabajos o profundiza en una tesis.</p>
+      <div class="chat-suggestions"><button type="button" data-chat-question="¿Qué docentes tienen más proyectos dirigidos?">Docentes con más proyectos</button><button type="button" data-chat-question="¿Qué AUC obtuvo Random Forest en el benchmark?">Resultados de los modelos</button><button type="button" data-chat-question="Busca tesis sobre inventarios y muestra sus autores y años.">Encontrar tesis de un tema</button></div>
+    </div>
+    {% endif %}
+    {% if error %}<div class="notice error chat-error" role="alert" tabindex="-1" data-error-summary>{{ icon('info') }}<span>{{ error }}</span></div>{% endif %}
+    <div class="chat-transcript">
+      {% for turn in turns %}
+      <section class="chat-turn" id="turn-{{ turn.id }}">
+        <article class="chat-message user-message"><h3>Tu pregunta</h3><p>{{ turn.question }}</p></article>
+        <article class="chat-message assistant-message"><h3>{{ 'Evidencia encontrada' if conversation.search_only else 'UMSA Auditor' }}</h3>
+          {% if turn.status == 'complete' %}
+          <div class="chat-answer">{{ turn.rendered_answer }}</div>
+          <p class="chat-response-meta">{{ turn.model or 'Búsqueda local' }} · {{ turn.mode }}</p>
+          {% if turn.sources %}
+          <details class="chat-sources"><summary>Consultar {{ turn.sources|length }} {{ 'fuente' if turn.sources|length == 1 else 'fuentes' }}</summary>
+            {% for source in turn.sources %}
+            <article class="chat-source" id="source-{{ turn.id }}-{{ source.id }}">
+              <h4><span class="source-label">{{ source.id }}</span> {{ source.title }}</h4>
+              <p class="source-location">{{ source.source }}{% if source.get('page') %} · Página física {{ source.page }}{% endif %}</p>
+              {% if source.get('filename') %}<a class="text-link" href="{{ url_for('chat.document_pdf', filename=source.filename) }}">Descargar PDF de referencia</a>{% endif %}
+              {% if source.get('sql') %}<details><summary>Consulta utilizada</summary><pre><code>{{ source.sql }}</code></pre></details>{% endif %}
+              {% if source.get('rows') %}
+              <div class="table-scroll" tabindex="0" role="region" aria-label="Resultados de la fuente {{ source.id }}"><table><caption class="sr-only">Datos consultados en {{ source.id }}</caption><thead><tr>{% for key in source.rows[0] %}<th scope="col">{{ key }}</th>{% endfor %}</tr></thead><tbody>{% for row in source.rows %}<tr>{% for value in row.values() %}<td>{{ 'Sin dato' if value is none else value }}</td>{% endfor %}</tr>{% endfor %}</tbody></table></div>
+              {% else %}<blockquote>{{ source.text }}</blockquote>{% endif %}
+              {% if source.get('population') %}<p class="source-population">{% for population in source.population %}{{ population.table }}: {{ population.base }}{% if not loop.last %} · {% endif %}{% endfor %}</p>{% endif %}
+            </article>
+            {% endfor %}
+          </details>
+          {% endif %}
+          {% elif turn.status == 'failed' %}
+          <p class="chat-turn-error">{{ turn.error }}</p>
+          {% if loop.last %}<form method="post" action="{{ url_for('chat.send', ident=conversation.id) }}" data-chat-form>{{ csrf(csrf_token) }}<input type="hidden" name="request_id" value="{{ turn.id }}"><input type="hidden" name="question" value="{{ turn.question }}"><button class="button secondary" type="submit">Reintentar pregunta</button><div class="analysis-progress" data-chat-progress hidden><progress aria-label="Consultando fuentes"></progress><p>Consultando las fuentes de la pregunta…</p></div></form>{% endif %}
+          {% else %}<p>La respuesta está en curso. Puedes recargar esta conversación para comprobar si terminó.</p><a class="button secondary" href="{{ url_for('chat.conversation', ident=conversation.id) }}">Recargar conversación</a>{% endif %}
+        </article>
+      </section>
+      {% endfor %}
+    </div>
+    <div class="chat-compose">
+      {% if not ai_available %}<div class="notice info"><p>Las respuestas con IA no están disponibles en esta instalación. Puedes usar «Sólo buscar evidencia» para consultar fragmentos localmente.</p></div>{% endif %}
+      <form action="{{ url_for('chat.send', ident=conversation.id) if conversation else url_for('chat.create') }}" method="post" data-chat-form>
+        {{ csrf(csrf_token) }}<input type="hidden" name="request_id" value="{{ request_id }}">
+        {% if not conversation %}
+        <div class="chat-settings">
+          <fieldset><legend>Tipo de consulta</legend><div class="radio-options"><label class="radio-label"><input type="radio" name="mode" value="ai" {% if not options.search_only %}checked{% endif %}>Respuesta con IA</label><label class="radio-label"><input type="radio" name="mode" value="search" {% if options.search_only %}checked{% endif %}>Sólo buscar evidencia</label></div></fieldset>
+          <div class="field"><label for="chat-scope">Ámbito de la conversación</label><select id="chat-scope" name="scope">{% for value, label in scopes.items() %}<option value="{{ value }}" {% if options.scope == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+          <div class="field"><label for="chat-document">Limitar a una tesis</label><select id="chat-document" name="filename"><option value="">Todos los documentos</option>{% for doc in documents %}<option value="{{ doc.archivo_pdf }}" {% if options.filename == doc.archivo_pdf %}selected{% endif %}>{{ doc.titulo }} · {{ doc.archivo_pdf }}</option>{% endfor %}</select></div>
+          {% if embeddings_available %}<label class="checkbox-label"><input type="checkbox" name="semantic" value="1" {% if options.semantic %}checked{% endif %}>Reordenar la evidencia con embeddings (sólo en modo IA)</label>{% endif %}
+        </div>
+        {% endif %}
+        <div class="field"><label for="chat-question">{{ 'Continúa la conversación' if conversation else 'Tu pregunta' }}</label><textarea id="chat-question" name="question" rows="3" maxlength="3000" required placeholder="Pregunta sobre una tesis, un docente o los resultados del modelo…" aria-describedby="chat-help" {% if busy %}disabled{% endif %}>{{ question }}</textarea><span class="hint" id="chat-help">Hasta 3.000 caracteres. Enter para enviar · Mayús + Enter para otra línea.</span></div>
+        <div class="chat-submit-row"><p>{{ 'Esta búsqueda se ejecuta localmente.' if conversation and conversation.search_only else 'Al enviar en modo IA, la pregunta, el contexto reciente y la evidencia consultada se envían a OpenRouter. Las solicitudes consumen el saldo de la clave configurada.' }}</p><button class="button primary" type="submit" {% if busy %}disabled{% endif %}>{{ icon('chat', 18) }} Enviar pregunta</button></div>
+        <div class="analysis-progress" data-chat-progress hidden><progress aria-label="Consultando el repositorio"></progress><p>Consultando datos y documentos para preparar la respuesta. Una pregunta compleja puede tardar varios minutos.</p></div>
+      </form>
+      <p class="chat-disclaimer">Comprueba las fuentes antes de utilizar una respuesta. La IA puede cometer errores.</p>
+    </div>
+    {% if conversation %}<div class="chat-thread-footer"><a class="text-link danger-link" href="{{ url_for('chat.confirm_delete', ident=conversation.id) }}">{{ icon('trash', 16) }} Eliminar conversación</a></div>{% endif %}
+  </section>
+</div>
+{% endblock %}

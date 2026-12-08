@@ -6,6 +6,7 @@ import hashlib
 import json
 import math
 import sqlite3
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -34,6 +35,17 @@ class AuditStore:
         self.root.mkdir(parents=True, exist_ok=True)
         self.database = self.root / "umsa_auditor.sqlite3"
         with self.connect() as db:
+            # El cambio inicial de journal puede devolver BUSY sin respetar busy_timeout
+            # si varios procesos WSGI arrancan sobre una base nueva al mismo tiempo.
+            for attempt in range(8):
+                try:
+                    db.execute("PRAGMA journal_mode=WAL")
+                    break
+                except sqlite3.OperationalError as exc:
+                    code = getattr(exc, "sqlite_errorcode", 0) & 0xFF
+                    if code not in {sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED} or attempt == 7:
+                        raise
+                    time.sleep(0.025 * 2**attempt)
             db.execute(
                 """CREATE TABLE IF NOT EXISTS audits (
                     id TEXT PRIMARY KEY,
@@ -45,9 +57,19 @@ class AuditStore:
                     payload TEXT NOT NULL
                 )"""
             )
+            db.execute(
+                """CREATE TABLE IF NOT EXISTS audit_reviews (
+                    audit_id TEXT PRIMARY KEY REFERENCES audits(id) ON DELETE CASCADE,
+                    status TEXT NOT NULL DEFAULT 'pending',
+                    notes TEXT NOT NULL DEFAULT '',
+                    updated_at TEXT NOT NULL
+                )"""
+            )
 
     def connect(self):
-        return sqlite3.connect(self.database, timeout=30)
+        db = sqlite3.connect(self.database, timeout=30)
+        db.execute("PRAGMA foreign_keys=ON")
+        return db
 
     def save_audit(self, audit: dict) -> str:
         payload = _json_safe(audit)
@@ -56,7 +78,7 @@ class AuditStore:
         ).hexdigest()[:24]
         with self.connect() as db:
             db.execute(
-                "INSERT OR REPLACE INTO audits VALUES (?, ?, ?, ?, ?, ?, ?)",
+                "INSERT OR IGNORE INTO audits VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (
                     ident,
                     datetime.now(UTC).isoformat(),
@@ -72,7 +94,10 @@ class AuditStore:
     def audits(self) -> list[dict]:
         with self.connect() as db:
             records = db.execute(
-                "SELECT id, created_at, filename, score, verdict FROM audits ORDER BY rowid DESC"
+                """SELECT a.id, a.created_at, a.filename, a.score, a.verdict,
+                          COALESCE(r.status, 'pending')
+                   FROM audits a LEFT JOIN audit_reviews r ON r.audit_id = a.id
+                   ORDER BY a.created_at DESC, a.id DESC"""
             ).fetchall()
         return [
             {
@@ -81,9 +106,41 @@ class AuditStore:
                 "filename": filename,
                 "score": score,
                 "verdict": verdict,
+                "status": status,
             }
-            for ident, created_at, filename, score, verdict in records
+            for ident, created_at, filename, score, verdict, status in records
         ]
+
+    def record(self, ident: str) -> dict:
+        with self.connect() as db:
+            row = db.execute(
+                """SELECT a.created_at, a.pipeline_version, a.payload,
+                          COALESCE(r.status, 'pending'), COALESCE(r.notes, '')
+                   FROM audits a LEFT JOIN audit_reviews r ON r.audit_id = a.id WHERE a.id = ?""",
+                (ident,),
+            ).fetchone()
+        if row is None:
+            raise ValueError("El informe no existe.")
+        return {
+            "id": ident,
+            "created_at": row[0],
+            "pipeline_version": row[1],
+            "payload": json.loads(row[2]),
+            "status": row[3],
+            "notes": row[4],
+        }
+
+    def review(self, ident: str, status: str, notes: str) -> None:
+        if status not in {"pending", "reviewed"} or len(notes) > 5000:
+            raise ValueError("Revisa el estado y limita las notas a 5.000 caracteres.")
+        self.record(ident)
+        with self.connect() as db:
+            db.execute(
+                """INSERT INTO audit_reviews VALUES (?, ?, ?, ?)
+                   ON CONFLICT(audit_id) DO UPDATE SET
+                   status=excluded.status, notes=excluded.notes, updated_at=excluded.updated_at""",
+                (ident, status, notes.strip(), datetime.now(UTC).isoformat()),
+            )
 
     def audit(self, ident: str) -> dict:
         with self.connect() as db:
