@@ -75,6 +75,18 @@
 }
 
 @layer components {
+  .account-menu { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: .75rem; }
+  .account-name { max-inline-size: 14rem; overflow-wrap: anywhere; }
+  .auth-panel { max-inline-size: 32rem; margin-inline: auto; padding: clamp(1.25rem, 4vw, 2.5rem); }
+  .auth-panel h1 { font-size: clamp(1.8rem, 4vw, 2.5rem); margin-block-end: .75rem; }
+  .auth-panel .lead { font-size: 1rem; margin-block-end: 1.5rem; }
+  .auth-form { display: grid; gap: 1.25rem; }
+  .auth-field { display: grid; gap: .4rem; }
+  .auth-field label { font-weight: 550; }
+  .auth-field input { inline-size: 100%; min-block-size: 48px; padding: .7rem; border: 1px solid #737f7b; border-radius: .4rem; font-size: max(1rem, 1em); background: #fff; }
+  .auth-field input:user-invalid { border-color: var(--red); }
+  .password-toggle { justify-self: start; min-block-size: 48px; padding: .5rem 0; border: 0; background: transparent; }
+  .auth-switch { margin-block: 1.5rem; }
   .button { display: inline-flex; align-items: center; justify-content: center; gap: .6rem; padding: .7rem 1rem; min-block-size: 46px; border: 1px solid transparent; border-radius: .4rem; font-size: .875rem; font-weight: 550; text-decoration: none; line-height: 1.5; text-align: center; }
   .primary { color: #fff; background: var(--green); }
   .primary:hover { color: #fff; background: var(--green-dark); }

@@ -4,7 +4,7 @@
 <div class="page-heading"><div><p class="eyebrow">NUEVA REVISIÓN</p><h1 id="contenido" tabindex="-1">Dale una segunda mirada.</h1><p class="lead">Sube tu documento y encuentra dónde enfocar la revisión.</p></div></div>
 <div class="upload-layout">
   <section class="panel upload-panel">
-    <div class="panel-heading"><div><h2 id="upload-heading">Analizar un PDF</h2><p>El informe se guardará en tu historial.</p></div><span class="tag">PDF</span></div>
+    <div class="panel-heading"><div><h2 id="upload-heading">Analizar un PDF</h2><p>El informe se guardará en tu historial privado, accesible solo desde tu cuenta.</p></div><span class="tag">Privado</span></div>
     {% if error %}<div class="notice error" id="upload-error" role="alert" tabindex="-1" data-error-summary>{{ icon('info') }}<span>{{ error }}</span></div>{% endif %}
     <form action="{{ url_for('upload_audit') }}" method="post" enctype="multipart/form-data" aria-labelledby="upload-heading" data-analysis-form>
       {{ csrf(csrf_token) }}
@@ -12,7 +12,7 @@
       <div class="upload-actions"><span>{{ icon('shield', 18) }} Tu PDF se procesa en este servidor.</span><button class="button primary" type="submit">{{ icon('chart') }} Generar informe</button></div>
       <div class="analysis-progress" data-analysis-progress hidden><progress aria-label="Analizando documento"></progress><p>Extrayendo el texto y calculando las métricas. Los documentos extensos pueden tardar unos minutos.</p></div>
     </form>
-    <p class="fine-print">Conservamos el informe y fragmentos breves de evidencia. El PDF subido no se almacena y el análisis no utiliza servicios de IA externos.</p>
+    <p class="fine-print">Conservamos el informe y fragmentos breves de evidencia solo para tu cuenta. El PDF subido no se almacena ni se publica en la biblioteca y el análisis no utiliza servicios de IA externos.</p>
   </section>
   <aside class="upload-guide"><h2>Qué vas a recibir</h2><ul class="feature-list" role="list"><li>{{ icon('check') }}<div><strong>Un resumen accionable</strong><p>Hallazgos para guiar tu lectura.</p></div></li><li>{{ icon('check') }}<div><strong>Ocho secciones verificadas</strong><p>Lo detectado y lo que falta comprobar.</p></div></li><li>{{ icon('check') }}<div><strong>Métricas con contexto</strong><p>Citas, coherencia y comparación con el corpus.</p></div></li><li>{{ icon('check') }}<div><strong>Un informe para trabajar</strong><p>Añade notas, exporta o imprime.</p></div></li></ul><div class="guide-note">{{ icon('info') }}<p>¿Tu PDF es un escaneo? Aplica reconocimiento de texto (OCR) antes de subirlo.</p></div><a class="text-link" href="{{ url_for('library') }}">También puedes analizar una tesis de la biblioteca</a></aside>
 </div>

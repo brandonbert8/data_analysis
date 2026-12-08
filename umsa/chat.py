@@ -12,6 +12,7 @@ from flask import (
     abort,
     current_app,
     flash,
+    g,
     make_response,
     redirect,
     render_template,
@@ -97,7 +98,7 @@ def store():
 
 def conversation_or_404(ident):
     try:
-        return store().conversation(ident)
+        return store().conversation(ident, owner_id=g.user["id"])
     except ValueError:
         abort(404)
 
@@ -118,11 +119,11 @@ def page(conversation=None, error=None, question="", status=200, options=None):
     }
     if options["filename"] and options["filename"] not in {d["archivo_pdf"] for d in documents()}:
         abort(404, description="No encontramos ese documento en el repositorio.")
-    turns = store().turns(conversation["id"]) if conversation else []
+    turns = store().turns(conversation["id"], owner_id=g.user["id"]) if conversation else []
     for turn in turns:
         turn["rendered_answer"] = markdown_answer(turn)
     recent_page = max(1, request.args.get("pagina", 1, type=int))
-    recent, total = store().conversations(recent_page)
+    recent, total = store().conversations(g.user["id"], page=recent_page)
     return render_template(
         "chat.html",
         title="Asistente IA",
@@ -166,7 +167,7 @@ def answer(conversation, turn_id, question):
         )
     lease = None
     try:
-        lease = store().claim(conversation["id"], turn_id, question)
+        lease = store().claim(conversation["id"], turn_id, question, owner_id=g.user["id"])
         if lease is None:
             return redirect(
                 url_for("chat.conversation", ident=conversation["id"]) + f"#turn-{turn_id}", code=303
@@ -191,23 +192,26 @@ def answer(conversation, turn_id, question):
                 document_index,
                 catalog(),
                 settings,
-                store().history(conversation["id"]),
+                store().history(conversation["id"], owner_id=g.user["id"]),
                 scope=conversation["scope"],
                 filename=conversation["filename"],
                 semantic=bool(conversation["semantic"]),
             )
-        store().complete(turn_id, lease, result)
+        store().complete(turn_id, lease, result, owner_id=g.user["id"])
     except ChatBusy as exc:
         return page(conversation, str(exc), question, 409)
     except RAGError as exc:
         if lease:
-            store().fail(turn_id, lease, str(exc))
+            store().fail(turn_id, lease, str(exc), owner_id=g.user["id"])
         return page(conversation, str(exc), status=502)
     except Exception as exc:  # noqa: BLE001 - libera el turno sin exponer datos internos del proveedor
         current_app.logger.error("Error del asistente: %s", type(exc).__name__)
         if lease:
             store().fail(
-                turn_id, lease, "No se pudo completar la respuesta. Puedes reintentar esta pregunta."
+                turn_id,
+                lease,
+                "No se pudo completar la respuesta. Puedes reintentar esta pregunta.",
+                owner_id=g.user["id"],
             )
         return page(
             conversation,
@@ -246,9 +250,18 @@ def create():
         )
     ident = identifier(request.form.get("request_id", ""))
     # En un documento concreto se restringen tanto la búsqueda como las herramientas SQL/PDF.
-    conversation = store().create(
-        ident, question, "tesis" if filename else scope, filename, search_only, options["semantic"]
-    )
+    try:
+        conversation = store().create(
+            ident,
+            question,
+            "tesis" if filename else scope,
+            filename,
+            search_only,
+            options["semantic"],
+            owner_id=g.user["id"],
+        )
+    except ValueError:
+        abort(404)
     return answer(conversation, ident, question)
 
 
@@ -266,7 +279,7 @@ def export(ident):
     import json
 
     conversation = conversation_or_404(ident)
-    payload = {"conversation": conversation, "turns": store().turns(ident)}
+    payload = {"conversation": conversation, "turns": store().turns(ident, owner_id=g.user["id"])}
     response = make_response(json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False))
     response.headers["Content-Type"] = "application/json; charset=utf-8"
     response.headers["Content-Disposition"] = f'attachment; filename="conversacion-{ident}.json"'
@@ -297,7 +310,7 @@ def confirm_delete(ident):
 def delete(ident):
     conversation_or_404(ident)
     try:
-        store().delete(ident)
+        store().delete(ident, owner_id=g.user["id"])
     except ChatBusy as exc:
         return page(conversation_or_404(ident), str(exc), status=409)
     flash("Conversación eliminada.")

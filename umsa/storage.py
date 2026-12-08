@@ -7,12 +7,14 @@ import json
 import math
 import sqlite3
 import time
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pandas as pd
 
 from umsa import PIPELINE_VERSION
+from umsa.auth_store import AuthStore
 
 
 def _json_safe(value):
@@ -46,6 +48,9 @@ class AuditStore:
                     if code not in {sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED} or attempt == 7:
                         raise
                     time.sleep(0.025 * 2**attempt)
+        self.auth = AuthStore(self.database)
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
             db.execute(
                 """CREATE TABLE IF NOT EXISTS audits (
                     id TEXT PRIMARY KEY,
@@ -65,20 +70,38 @@ class AuditStore:
                     updated_at TEXT NOT NULL
                 )"""
             )
+            if "owner_id" not in {row[1] for row in db.execute("PRAGMA table_info(audits)")}:
+                # Los registros anteriores quedan sin dueño y fuera de todas las consultas de usuarios.
+                db.execute("ALTER TABLE audits ADD COLUMN owner_id TEXT REFERENCES users(id)")
+            db.execute("CREATE INDEX IF NOT EXISTS audits_owner ON audits(owner_id, created_at)")
 
+    @contextmanager
     def connect(self):
         db = sqlite3.connect(self.database, timeout=30)
         db.execute("PRAGMA foreign_keys=ON")
-        return db
+        try:
+            with db:
+                yield db
+        finally:
+            db.close()
 
-    def save_audit(self, audit: dict) -> str:
+    def save_audit(self, audit: dict, owner_id: str) -> str:
+        if not owner_id:
+            raise ValueError("El informe necesita un propietario.")
         payload = _json_safe(audit)
         ident = hashlib.sha256(
-            (str(payload.get("archivo")) + json.dumps(payload, sort_keys=True, ensure_ascii=False)).encode()
+            (
+                owner_id
+                + "\0"
+                + str(payload.get("archivo"))
+                + json.dumps(payload, sort_keys=True, ensure_ascii=False)
+            ).encode()
         ).hexdigest()[:24]
         with self.connect() as db:
             db.execute(
-                "INSERT OR IGNORE INTO audits VALUES (?, ?, ?, ?, ?, ?, ?)",
+                """INSERT OR IGNORE INTO audits
+                   (id, created_at, filename, score, verdict, pipeline_version, payload, owner_id)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     ident,
                     datetime.now(UTC).isoformat(),
@@ -87,17 +110,19 @@ class AuditStore:
                     str(payload.get("veredicto", "")),
                     PIPELINE_VERSION,
                     json.dumps(payload, ensure_ascii=False),
+                    owner_id,
                 ),
             )
         return ident
 
-    def audits(self) -> list[dict]:
+    def audits(self, owner_id: str) -> list[dict]:
         with self.connect() as db:
             records = db.execute(
                 """SELECT a.id, a.created_at, a.filename, a.score, a.verdict,
                           COALESCE(r.status, 'pending')
                    FROM audits a LEFT JOIN audit_reviews r ON r.audit_id = a.id
-                   ORDER BY a.created_at DESC, a.id DESC"""
+                   WHERE a.owner_id = ? ORDER BY a.created_at DESC, a.id DESC""",
+                (owner_id,),
             ).fetchall()
         return [
             {
@@ -111,13 +136,14 @@ class AuditStore:
             for ident, created_at, filename, score, verdict, status in records
         ]
 
-    def record(self, ident: str) -> dict:
+    def record(self, ident: str, owner_id: str) -> dict:
         with self.connect() as db:
             row = db.execute(
                 """SELECT a.created_at, a.pipeline_version, a.payload,
                           COALESCE(r.status, 'pending'), COALESCE(r.notes, '')
-                   FROM audits a LEFT JOIN audit_reviews r ON r.audit_id = a.id WHERE a.id = ?""",
-                (ident,),
+                   FROM audits a LEFT JOIN audit_reviews r ON r.audit_id = a.id
+                   WHERE a.id = ? AND a.owner_id = ?""",
+                (ident, owner_id),
             ).fetchone()
         if row is None:
             raise ValueError("El informe no existe.")
@@ -130,25 +156,22 @@ class AuditStore:
             "notes": row[4],
         }
 
-    def review(self, ident: str, status: str, notes: str) -> None:
+    def review(self, ident: str, status: str, notes: str, owner_id: str) -> None:
         if status not in {"pending", "reviewed"} or len(notes) > 5000:
             raise ValueError("Revisa el estado y limita las notas a 5.000 caracteres.")
-        self.record(ident)
+        self.record(ident, owner_id)
         with self.connect() as db:
             db.execute(
-                """INSERT INTO audit_reviews VALUES (?, ?, ?, ?)
+                """INSERT INTO audit_reviews (audit_id, status, notes, updated_at)
+                   SELECT id, ?, ?, ? FROM audits WHERE id=? AND owner_id=?
                    ON CONFLICT(audit_id) DO UPDATE SET
                    status=excluded.status, notes=excluded.notes, updated_at=excluded.updated_at""",
-                (ident, status, notes.strip(), datetime.now(UTC).isoformat()),
+                (status, notes.strip(), datetime.now(UTC).isoformat(), ident, owner_id),
             )
 
-    def audit(self, ident: str) -> dict:
-        with self.connect() as db:
-            record = db.execute("SELECT payload FROM audits WHERE id = ?", (ident,)).fetchone()
-        if not record:
-            raise ValueError("La auditoría no existe en el registro local.")
-        return json.loads(record[0])
+    def audit(self, ident: str, owner_id: str) -> dict:
+        return self.record(ident, owner_id)["payload"]
 
-    def delete_audit(self, ident: str) -> None:
+    def delete_audit(self, ident: str, owner_id: str) -> None:
         with self.connect() as db:
-            db.execute("DELETE FROM audits WHERE id = ?", (ident,))
+            db.execute("DELETE FROM audits WHERE id = ? AND owner_id = ?", (ident, owner_id))

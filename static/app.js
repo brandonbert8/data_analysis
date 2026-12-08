@@ -62,6 +62,17 @@ window.addEventListener('pageshow', () => {
 });
 
 document.querySelector('[data-error-summary]')?.focus();
+for (const toggle of document.querySelectorAll('[data-password-toggle]')) {
+  const password = document.getElementById(toggle.getAttribute('aria-controls'));
+  if (!password) continue;
+  toggle.hidden = false;
+  toggle.addEventListener('click', () => {
+    const show = password.type === 'password';
+    password.type = show ? 'text' : 'password';
+    toggle.setAttribute('aria-pressed', String(show));
+    toggle.textContent = show ? 'Ocultar contraseña' : 'Mostrar contraseña';
+  });
+}
 document.querySelector('[data-print]')?.addEventListener('click', () => window.print());
 
 // Incluye la evidencia desplegable en la impresión y restaura después la vista.

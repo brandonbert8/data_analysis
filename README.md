@@ -15,6 +15,8 @@ Abrir <http://127.0.0.1:8000>. La auditoría de PDFs y la búsqueda local funcio
 
 ## Uso
 
+Antes de empezar, crea tu cuenta en **Crear cuenta** e inicia sesión. Cada cuenta tiene su propio historial de informes, notas y conversaciones. Usa **Cerrar sesión** al terminar en un equipo compartido.
+
 1. En **Analizar documento**, selecciona un PDF con texto seleccionable de hasta 50 MB y 1.000 páginas. También puedes analizar un PDF existente desde **Biblioteca**.
 2. Revisa el informe: índice documental, hallazgos, ocho secciones, desglose del puntaje, comparación con las medianas y percentiles del corpus, fragmentos y tesis relacionadas.
 3. En **Mi revisión**, guarda notas y marca el informe como pendiente o revisado. Ese estado depende del criterio de la persona que revisa.
@@ -48,11 +50,27 @@ El cuaderno `repositorioUMSA.ipynb` se incluye en Docker porque el asistente con
 
 Los informes, fragmentos breves, notas y estados se guardan en `runtime/umsa_auditor.sqlite3`. Los PDFs subidos se procesan en memoria o en el almacenamiento temporal del servidor; **no se conservan en el registro**. La auditoría de PDFs se ejecuta localmente. El envío de preguntas y evidencia del chat con IA se describe en la sección anterior; los PDFs subidos para auditoría no se incorporan al chat.
 
-El esquema de auditorías anterior se conserva: al iniciar se agrega la tabla de revisiones sin borrar los informes existentes. Un análisis idéntico reutiliza su informe y conserva su fecha original y sus notas. Los informes nuevos guardan una huella del corpus utilizado; los antiguos se muestran con los campos disponibles.
+Todos los informes, fragmentos, notas y conversaciones son privados por defecto y tienen un propietario. Las consultas, búsquedas, contadores, descargas JSON/CSV, revisiones y eliminaciones se limitan en el servidor a la cuenta autenticada. Un enlace a un informe o chat de otra cuenta devuelve 404. Los PDFs subidos para auditoría no se añaden a la biblioteca ni al índice del asistente. La biblioteca contiene únicamente el corpus de referencia existente.
+
+Un análisis idéntico reutiliza el informe **dentro de la misma cuenta**, conservando fecha y notas. Dos estudiantes que analizan el mismo PDF obtienen informes independientes. Los informes nuevos guardan una huella del corpus utilizado.
 
 `UMSA_DATA_DIR` permite cambiar la ubicación del registro. El directorio debe ser escribible. Sin `SECRET_KEY`, la aplicación genera un secreto local en `.session-key` dentro del mismo directorio, con permisos restringidos. Se conserva al reiniciar y es compartido por los procesos WSGI. También puedes configurar `SECRET_KEY` en el entorno o en `.env` (ver `.env.example`).
 
-La aplicación está pensada para una instalación interna de confianza: el historial es compartido por quienes acceden a esa instalación. La configuración predeterminada escucha sólo en loopback. Si necesitas acceso remoto, configura autenticación en el proxy y HTTPS; activa `UMSA_COOKIE_SECURE=1` bajo HTTPS. No hay cuentas de usuario ni separación de informes por persona.
+Las cuentas utilizan correo y contraseña (15–128 caracteres), con hashes scrypt y salt generado por Werkzeug. El correo identifica la cuenta; no se envían correos de verificación ni de recuperación de contraseña. Las sesiones duran como máximo ocho horas, se validan en SQLite en cada petición y se revocan al cerrar sesión. La cookie es HttpOnly y SameSite=Lax; el identificador de sesión se guarda como hash en el servidor. Registro, inicio/cierre de sesión y cambios de datos requieren CSRF. Las páginas privadas y las descargas llevan `Cache-Control: no-store`.
+
+Los límites de autenticación se comparten entre procesos y sobreviven a reinicios: 30 intentos de inicio por IP y 10 por correo cada 15 minutos; 10 intentos de registro por IP cada hora. Se cuentan también los intentos correctos. Las solicitudes de autenticación admiten como máximo 16 KiB. La aplicación usa `REMOTE_ADDR` y no confía directamente en `X-Forwarded-For`; si configuras un proxy de confianza, ajusta la dirección de cliente en ese proxy/servidor WSGI y limita también allí las solicitudes.
+
+La configuración predeterminada escucha sólo en loopback. Para acceso remoto, sirve **toda la aplicación mediante HTTPS** y activa `UMSA_COOKIE_SECURE=1`. Mantén el directorio de datos y sus copias de seguridad accesibles únicamente al administrador del servidor.
+
+### Registros anteriores a las cuentas
+
+La migración conserva los informes, notas y chats anteriores, pero los deja sin propietario y ocultos a todas las cuentas. No se asignan a la primera persona que se registra. Para recuperar registros cuyo dueño hayas verificado, crea primero su cuenta y ejecuta desde la consola del servidor:
+
+```bash
+uv run flask --app app asignar-registros --correo estudiante@example.com --informe ID_INFORME --conversacion ID_CHAT
+```
+
+Puedes repetir `--informe` y `--conversacion`, u omitir uno de ellos. El comando solo acepta registros sin propietario y realiza todas las asignaciones en una transacción; si alguno no existe o ya tiene dueño, no asigna ninguno. No hay una ruta web para reclamar registros antiguos ni para hacer públicos los proyectos.
 
 Para una copia consistente de SQLite con la aplicación en marcha:
 
@@ -60,7 +78,7 @@ Para una copia consistente de SQLite con la aplicación en marcha:
 uv run python -c "import sqlite3; src=sqlite3.connect('runtime/umsa_auditor.sqlite3'); dst=sqlite3.connect('umsa-backup.sqlite3'); src.backup(dst); dst.close(); src.close()"
 ```
 
-Las tablas `conversations` y `chat_turns` comparten la misma base de datos; guardan preguntas, respuestas, fuentes, modelo utilizado y estado de cada turno. El historial de chats también es compartido por quienes acceden a esta instalación interna.
+Las tablas `conversations` y `chat_turns` comparten la misma base de datos; guardan preguntas, respuestas, fuentes, modelo utilizado y estado de cada turno. Los mensajes y fuentes solo se recuperan dentro de las conversaciones del propietario. `users`, `auth_sessions` y `auth_limits` guardan las cuentas, las sesiones revocables y los límites de autenticación.
 
 El informe sólo se elimina mediante una confirmación explícita y un POST protegido contra CSRF. La eliminación también retira sus notas.
 
@@ -113,7 +131,7 @@ uv run pytest -q
 uv run ruff check .
 ```
 
-Las pruebas cubren el pipeline existente y el producto Flask: carga real de PDF, errores de archivo, protección CSRF, vistas, búsquedas, exportaciones, persistencia de notas, compatibilidad con informes anteriores y eliminación con cascada.
+Las pruebas cubren el pipeline y el producto Flask: carga real de PDF, errores de archivo, CSRF, vistas, búsquedas, exportaciones, notas y eliminación con cascada. También cubren registro/login/logout, hashes, cookies, expiración y revocación de sesiones, límites persistentes, redirecciones seguras, aislamiento entre dos estudiantes, IDs de chat manipulados y migración de registros antiguos sin exposición ni pérdida de datos.
 
 ## Estructura del producto
 
@@ -124,6 +142,8 @@ umsa/product.py        Presentación de métricas y caché del corpus
 umsa/audit.py          Extracción PDF y motor de auditoría
 umsa/data.py           Corpus, secciones, citas, coherencia y similitud
 umsa/storage.py        Registro SQLite y notas de revisión
+umsa/auth.py           Registro, login, logout y control de acceso global
+umsa/auth_store.py     Identidades, sesiones y límites de autenticación en SQLite
 umsa/chat.py           Interfaz HTTP del asistente y renderizado seguro
 umsa/chat_store.py     Persistencia SQLite de conversaciones y turnos
 umsa/rag.py            Recuperación, herramientas y cliente OpenRouter

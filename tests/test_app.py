@@ -7,6 +7,7 @@ import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
+from auth_helpers import account, signed_in_client
 from pypdf import PdfWriter
 
 from umsa.data import PDF_DIR
@@ -21,7 +22,7 @@ def application(tmp_path):
 
 @pytest.fixture
 def client(application):
-    return application.test_client()
+    return signed_in_client(application)
 
 
 def token(client):
@@ -33,7 +34,7 @@ def token(client):
 @pytest.fixture(scope="module")
 def analyzed(tmp_path_factory):
     app = create_app({"TESTING": True, "DATA_DIR": tmp_path_factory.mktemp("reports"), "SECRET_KEY": "test"})
-    c = app.test_client()
+    c = signed_in_client(app)
     csrf = token(c)
     with (PDF_DIR / "46610.pdf").open("rb") as stream:
         response = c.post("/analizar", data={"csrf_token": csrf, "document": (stream, "46610.pdf")})
@@ -118,7 +119,7 @@ def test_real_pdf_report_is_explainable_and_persistent(analyzed):
     assert report.status_code == 200
     assert "Estructura del documento" in report.text
     assert "Tesis relacionadas" in report.text
-    record = app.extensions["audit_store"].record(ident)
+    record = app.extensions["audit_store"].record(ident, owner_id=account(app)["id"])
     payload = record["payload"]
     assert 0 <= payload["puntaje"] <= 100
     assert round(sum(item["points"] for item in score_components(payload)), 2) == pytest.approx(
@@ -147,7 +148,7 @@ def test_review_notes_are_escaped_and_survive_restart(analyzed):
     assert notes not in c.get(f"/informes/{ident}").text
     assert "&lt;script&gt;" in c.get(f"/informes/{ident}").text
     restarted = create_app({"TESTING": True, "DATA_DIR": app.config["DATA_DIR"], "SECRET_KEY": "test"})
-    record = restarted.extensions["audit_store"].record(ident)
+    record = restarted.extensions["audit_store"].record(ident, owner_id=account(app)["id"])
     assert record["status"] == "reviewed" and record["notes"] == notes
     assert (
         c.post(f"/informes/{ident}/revision", data={"csrf_token": csrf, "status": "invalid"}).status_code
@@ -163,13 +164,15 @@ def test_review_notes_are_escaped_and_survive_restart(analyzed):
 
 def test_deletion_requires_post_and_does_not_affect_corpus(client, application):
     store = application.extensions["audit_store"]
-    ident = store.save_audit({"archivo": "test.pdf", "puntaje": 65, "veredicto": "ok"})
-    store.review(ident, "reviewed", "Observación")
+    ident = store.save_audit(
+        {"archivo": "test.pdf", "puntaje": 65, "veredicto": "ok"}, owner_id=account(application)["id"]
+    )
+    store.review(ident, "reviewed", "Observación", owner_id=account(application)["id"])
     assert client.get(f"/informes/{ident}/eliminar").status_code == 200
-    assert store.record(ident)
+    assert store.record(ident, owner_id=account(application)["id"])
     assert client.post(f"/informes/{ident}/eliminar").status_code == 400
     assert client.post(f"/informes/{ident}/eliminar", data={"csrf_token": token(client)}).status_code == 303
-    assert store.audits() == []
+    assert store.audits(owner_id=account(application)["id"]) == []
     with store.connect() as db:
         assert db.execute("SELECT count(*) FROM audit_reviews").fetchone()[0] == 0
     assert client.get(f"/informes/{ident}").status_code == 404
@@ -179,12 +182,12 @@ def test_deletion_requires_post_and_does_not_affect_corpus(client, application):
 def test_legacy_registry_deduplicates_and_preserves_reviews(application, client):
     store = application.extensions["audit_store"]
     payload = {"archivo": "=formula.pdf", "puntaje": 68.5, "veredicto": "ACEPTABLE", "diagnosticos": []}
-    ident = store.save_audit(payload)
-    created = store.record(ident)["created_at"]
-    store.review(ident, "reviewed", "Validado")
-    assert store.save_audit(payload) == ident
-    assert store.record(ident)["created_at"] == created
-    assert store.record(ident)["notes"] == "Validado"
+    ident = store.save_audit(payload, owner_id=account(application)["id"])
+    created = store.record(ident, owner_id=account(application)["id"])["created_at"]
+    store.review(ident, "reviewed", "Validado", owner_id=account(application)["id"])
+    assert store.save_audit(payload, owner_id=account(application)["id"]) == ident
+    assert store.record(ident, owner_id=account(application)["id"])["created_at"] == created
+    assert store.record(ident, owner_id=account(application)["id"])["notes"] == "Validado"
     assert client.get(f"/informes/{ident}").status_code == 200
     assert "'=formula.pdf" in client.get("/informes.csv").text
     assert "No encontramos coincidencias" in client.get("/informes?q=missing").text
@@ -229,7 +232,8 @@ def test_report_export_remains_valid_json_with_missing_metrics(client, applicati
             "veredicto": "Revisar",
             "coh_aplicativo": float("nan"),
             "burstiness": float("inf"),
-        }
+        },
+        owner_id=account(application)["id"],
     )
     result = client.get(f"/informes/{ident}/exportar")
     assert json.loads(result.data)["payload"]["coh_aplicativo"] is None
@@ -251,8 +255,20 @@ def test_existing_sqlite_database_is_upgraded_without_data_loss(tmp_path):
         )
     app = create_app({"TESTING": True, "DATA_DIR": tmp_path, "SECRET_KEY": "test"})
     store = app.extensions["audit_store"]
-    assert store.record("old-id")["payload"] == payload
-    assert store.record("old-id")["pipeline_version"] == 1
-    store.review("old-id", "reviewed", "Revisión recuperada")
-    assert store.record("old-id")["notes"] == "Revisión recuperada"
-    assert app.test_client().get("/informes/old-id").status_code == 200
+    c = signed_in_client(app)
+    assert c.get("/informes/old-id").status_code == 404
+    assert store.audits(owner_id=account(app)["id"]) == []
+    with store.connect() as db:
+        row = db.execute(
+            "SELECT payload, pipeline_version, owner_id FROM audits WHERE id='old-id'"
+        ).fetchone()
+        assert json.loads(row[0]) == payload and row[1] == 1 and row[2] is None
+    result = app.test_cli_runner().invoke(
+        args=["asignar-registros", "--correo", "estudiante@example.com", "--informe", "old-id"]
+    )
+    assert result.exit_code == 0, result.output
+    assert store.record("old-id", owner_id=account(app)["id"])["payload"] == payload
+    assert store.record("old-id", owner_id=account(app)["id"])["pipeline_version"] == 1
+    store.review("old-id", "reviewed", "Revisión recuperada", owner_id=account(app)["id"])
+    assert store.record("old-id", owner_id=account(app)["id"])["notes"] == "Revisión recuperada"
+    assert c.get("/informes/old-id").status_code == 200

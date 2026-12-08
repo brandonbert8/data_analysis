@@ -16,6 +16,7 @@ from flask import (
     Flask,
     abort,
     flash,
+    g,
     make_response,
     redirect,
     render_template,
@@ -28,6 +29,8 @@ from pypdf.errors import PyPdfError
 from werkzeug.exceptions import HTTPException
 
 from umsa.audit import audit_document, audit_to_json
+from umsa.auth import auth, register_commands, require_account
+from umsa.auth_store import SESSION_LIFETIME
 from umsa.chat import chat
 from umsa.chat_store import ChatStore
 from umsa.data import PDF_DIR, ROOT, SECTION_LABELS
@@ -76,14 +79,20 @@ def create_app(config=None):
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Lax",
         SESSION_COOKIE_SECURE=os.environ.get("UMSA_COOKIE_SECURE", "0") == "1",
+        PERMANENT_SESSION_LIFETIME=SESSION_LIFETIME,
+        SESSION_REFRESH_EACH_REQUEST=False,
     )
     if config:
         app.config.update(config)
     store = AuditStore(app.config["DATA_DIR"])
     app.config["SECRET_KEY"] = app.config.get("SECRET_KEY") or _secret(store.root)
     app.extensions["audit_store"] = store
+    app.extensions["auth_store"] = store.auth
     app.extensions["chat_store"] = ChatStore(store.database)
+    app.register_blueprint(auth)
     app.register_blueprint(chat)
+    app.before_request(require_account)
+    register_commands(app)
     app.jinja_env.filters["number"] = number
 
     @app.template_filter("localdate")
@@ -98,6 +107,7 @@ def create_app(config=None):
             session["csrf"] = secrets.token_urlsafe(32)
         return {
             "csrf_token": session["csrf"],
+            "current_user": g.get("user"),
             "section_labels": SECTION_LABELS,
             "assessment": assessment,
             "review_labels": {"pending": "Pendiente", "reviewed": "Revisado"},
@@ -105,7 +115,7 @@ def create_app(config=None):
 
     @app.before_request
     def csrf():
-        if request.method == "POST":
+        if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
             expected, received = session.get("csrf", ""), request.form.get("csrf_token", "")
             if not expected or not hmac.compare_digest(expected.encode(), received.encode()):
                 abort(
@@ -127,7 +137,7 @@ def create_app(config=None):
 
     def record_or_404(ident):
         try:
-            return store.record(ident)
+            return store.record(ident, g.user["id"])
         except ValueError:
             abort(404)
 
@@ -146,7 +156,7 @@ def create_app(config=None):
 
     @app.get("/")
     def dashboard():
-        rows = store.audits()
+        rows = store.audits(g.user["id"])
         return render_template(
             "dashboard.html",
             title="Panel de revisión",
@@ -177,7 +187,7 @@ def create_app(config=None):
                 ("Conclusiones", "fragmento_conclusiones"),
             ]
         }
-        ident = store.save_audit(payload)
+        ident = store.save_audit(payload, g.user["id"])
         return redirect(url_for("report", ident=ident), code=303)
 
     @app.post("/analizar")
@@ -222,7 +232,7 @@ def create_app(config=None):
         status = request.args.get("estado", "")
         rows = [
             row
-            for row in store.audits()
+            for row in store.audits(g.user["id"])
             if query.casefold() in row["filename"].casefold() and (not status or row["status"] == status)
         ]
         page = max(1, request.args.get("pagina", 1, type=int))
@@ -261,7 +271,7 @@ def create_app(config=None):
     def review(ident):
         record_or_404(ident)
         try:
-            store.review(ident, request.form.get("status", ""), request.form.get("notes", ""))
+            store.review(ident, request.form.get("status", ""), request.form.get("notes", ""), g.user["id"])
         except ValueError as exc:
             abort(422, description=str(exc))
         flash("Revisión guardada.")
@@ -284,7 +294,7 @@ def create_app(config=None):
     @app.post("/informes/<ident>/eliminar")
     def delete_report(ident):
         record_or_404(ident)
-        store.delete_audit(ident)
+        store.delete_audit(ident, g.user["id"])
         flash("Informe eliminado del historial.")
         return redirect(url_for("history"), code=303)
 
@@ -362,7 +372,7 @@ def create_app(config=None):
         stream = io.StringIO()
         writer = csv.writer(stream)
         writer.writerow(["Informe", "Fecha UTC", "Documento", "Puntaje", "Revisión"])
-        for row in store.audits():
+        for row in store.audits(g.user["id"]):
             # Evita fórmulas al abrir CSVs en hojas de cálculo.
             filename = row["filename"]
             if filename.lstrip().startswith(("=", "+", "-", "@")):

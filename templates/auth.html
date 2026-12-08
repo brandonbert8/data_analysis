@@ -1,0 +1,24 @@
+{% extends 'base.html' %}
+{% from 'macros.html' import icon, csrf %}
+{% block content %}
+<section class="panel auth-panel">
+  <p class="eyebrow">TU ESPACIO PRIVADO</p>
+  <h1 id="contenido" tabindex="-1">{{ 'Crea tu cuenta' if register else 'Inicia sesión' }}</h1>
+  <p class="lead">{{ 'Guarda tus análisis y continúa la revisión de tu proyecto.' if register else 'Retoma tus informes, notas y conversaciones.' }}</p>
+  {% if error %}<div class="notice error" id="auth-error" role="alert" tabindex="-1" data-error-summary>{{ icon('info') }}<span>{{ error }}</span></div>{% endif %}
+  <form action="{{ url_for('auth.register' if register else 'auth.login') }}" method="post" aria-labelledby="contenido" class="auth-form">
+    {{ csrf(csrf_token) }}
+    <input type="hidden" name="next" value="{{ next_url }}">
+    <p class="fine-print">Todos los campos son obligatorios.</p>
+    {% if register %}<div class="auth-field"><label for="name">Nombre</label><input id="name" name="name" autocomplete="name" maxlength="100" value="{{ name }}" required></div>{% endif %}
+    <div class="auth-field"><label for="email">Correo electrónico</label><input id="email" name="email" type="email" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="254" value="{{ email }}" required{% if error %} aria-describedby="auth-error"{% endif %}></div>
+    <div class="auth-field"><label for="password">Contraseña</label><input id="password" name="password" type="password" autocomplete="{{ 'new-password' if register else 'current-password' }}"{% if register %} minlength="15"{% endif %} maxlength="128" required{% if register %} aria-describedby="password-help{% if error %} auth-error{% endif %}"{% elif error %} aria-describedby="auth-error"{% endif %}>
+      {% if register %}<p class="fine-print" id="password-help">Entre 15 y 128 caracteres. Puedes usar una frase y guardarla en tu gestor de contraseñas.</p>{% endif %}
+      <button type="button" class="password-toggle text-link" data-password-toggle aria-controls="password" aria-pressed="false" hidden>Mostrar contraseña</button>
+    </div>
+    <button class="button primary" type="submit">{{ 'Crear cuenta' if register else 'Iniciar sesión' }}</button>
+  </form>
+  <p class="auth-switch">{% if register %}¿Ya tienes cuenta? <a href="{{ url_for('auth.login', next=next_url) }}">Iniciar sesión</a>{% else %}¿Es tu primera visita? <a href="{{ url_for('auth.register', next=next_url) }}">Crear cuenta</a>{% endif %}</p>
+  <div class="guide-note">{{ icon('shield') }}<p>Tus informes, fragmentos, notas y conversaciones solo están disponibles para tu cuenta. Los documentos que subes no se publican en la biblioteca.</p></div>
+</section>
+{% endblock %}

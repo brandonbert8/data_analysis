@@ -1,4 +1,4 @@
-{% from 'macros.html' import icon %}
+{% from 'macros.html' import icon, csrf %}
 <!doctype html>
 <html lang="es">
 <head>
@@ -17,6 +17,7 @@
   <aside class="sidebar">
     <a class="brand" href="{{ url_for('dashboard') }}"><span class="brand-symbol">{{ icon('layers', 25) }}</span><span>UMSA <strong>Auditor</strong><small>REVISIÓN ACADÉMICA</small></span></a>
     <div class="workspace-label">ESPACIO DE TRABAJO</div>
+    {% if current_user %}
     <nav aria-label="Principal">
       {% for endpoint, label, symbol in [('dashboard', 'Vista general', 'grid'), ('new_audit', 'Analizar documento', 'plus'), ('history', 'Mis informes', 'file'), ('library', 'Biblioteca', 'book'), ('chat.home', 'Asistente IA', 'chat')] %}
       <a href="{{ url_for(endpoint) }}" class="nav-link {{ 'active' if active == endpoint }}" {% if active == endpoint %}aria-current="page"{% endif %}>{{ icon(symbol) }}<span>{{ label }}</span></a>
@@ -24,10 +25,18 @@
       <div class="nav-divider"></div>
       <a href="{{ url_for('model') }}" class="nav-link {{ 'active' if active == 'model' }}" {% if active == 'model' %}aria-current="page"{% endif %}>{{ icon('chart') }}<span>Modelo y fiabilidad</span></a>
     </nav>
+    {% else %}
+    <nav aria-label="Cuenta">
+      <a class="nav-link {{ 'active' if active == 'auth.login' }}" href="{{ url_for('auth.login') }}" {% if active == 'auth.login' %}aria-current="page"{% endif %}>{{ icon('shield') }} Iniciar sesión</a>
+      <a class="nav-link {{ 'active' if active == 'auth.register' }}" href="{{ url_for('auth.register') }}" {% if active == 'auth.register' %}aria-current="page"{% endif %}>{{ icon('plus') }} Crear cuenta</a>
+    </nav>
+    {% endif %}
     <div class="sidebar-bottom"><span class="sidebar-seal">{{ icon('shield', 22) }}</span><p>Una segunda mirada.<br><strong>Tu criterio, siempre primero.</strong></p><small>Informática · UMSA</small></div>
   </aside>
   <div class="app-shell">
-    <header class="topbar"><span>Revisión documental <span class="topbar-slash">/</span> <strong>{{ {'dashboard': 'Vista general', 'new_audit': 'Nuevo análisis', 'history': 'Informes', 'library': 'Biblioteca', 'model': 'Modelo', 'chat.home': 'Asistente IA'}.get(active, 'UMSA Auditor') }}</strong></span><span class="workspace-chip">{{ icon('book', 16) }} Corpus UMSA</span></header>
+    <header class="topbar"><span>Revisión documental <span class="topbar-slash">/</span> <strong>{{ {'dashboard': 'Vista general', 'new_audit': 'Nuevo análisis', 'history': 'Informes', 'library': 'Biblioteca', 'model': 'Modelo', 'chat.home': 'Asistente IA', 'auth.login': 'Iniciar sesión', 'auth.register': 'Crear cuenta'}.get(active, 'UMSA Auditor') }}</strong></span>
+      {% if current_user %}<div class="account-menu"><span class="account-name">{{ current_user.name }}</span><form action="{{ url_for('auth.logout') }}" method="post" aria-label="Sesión">{{ csrf(csrf_token) }}<button class="button secondary" type="submit">Cerrar sesión</button></form></div>{% else %}<span class="workspace-chip">{{ icon('shield', 16) }} Espacio privado</span>{% endif %}
+    </header>
     <main>
       {% with messages = get_flashed_messages() %}{% for message in messages %}<div class="notice success" role="status">{{ icon('check') }}{{ message }}</div>{% endfor %}{% endwith %}
       {% block content %}{% endblock %}

@@ -48,6 +48,12 @@ class ChatStore:
                 CREATE INDEX IF NOT EXISTS chat_turns_conversation
                     ON chat_turns(conversation_id, created_at, id);
             """)
+            db.execute("BEGIN IMMEDIATE")
+            if "owner_id" not in {row[1] for row in db.execute("PRAGMA table_info(conversations)")}:
+                db.execute("ALTER TABLE conversations ADD COLUMN owner_id TEXT REFERENCES users(id)")
+            db.execute(
+                "CREATE INDEX IF NOT EXISTS conversations_owner ON conversations(owner_id, updated_at)"
+            )
 
     @contextmanager
     def connect(self):
@@ -60,11 +66,15 @@ class ChatStore:
         finally:
             db.close()
 
-    def create(self, ident, question, scope, filename, search_only, semantic):
+    def create(self, ident, question, scope, filename, search_only, semantic, *, owner_id):
+        if not owner_id:
+            raise ValueError("La conversación necesita un propietario.")
         now = datetime.now(UTC).isoformat()
         with self.connect() as db:
             db.execute(
-                "INSERT OR IGNORE INTO conversations VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                """INSERT OR IGNORE INTO conversations
+                   (id, title, scope, filename, search_only, semantic, created_at, updated_at, owner_id)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     ident,
                     " ".join(question.split())[:90],
@@ -74,28 +84,35 @@ class ChatStore:
                     int(semantic),
                     now,
                     now,
+                    owner_id,
                 ),
             )
-        return self.conversation(ident)
+        # Un request_id enviado por otro usuario nunca recupera una conversación ajena.
+        return self.conversation(ident, owner_id=owner_id)
 
-    def conversations(self, page=1, limit=20):
+    def conversations(self, owner_id, page=1, limit=20):
         with self.connect() as db:
-            total = db.execute("SELECT COUNT(*) FROM conversations").fetchone()[0]
+            total = db.execute("SELECT COUNT(*) FROM conversations WHERE owner_id=?", (owner_id,)).fetchone()[
+                0
+            ]
             rows = db.execute(
-                "SELECT * FROM conversations ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?",
-                (limit, (page - 1) * limit),
+                """SELECT * FROM conversations WHERE owner_id=?
+                   ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?""",
+                (owner_id, limit, (page - 1) * limit),
             ).fetchall()
         return [dict(row) for row in rows], total
 
-    def conversation(self, ident):
+    def conversation(self, ident, *, owner_id):
         with self.connect() as db:
-            row = db.execute("SELECT * FROM conversations WHERE id = ?", (ident,)).fetchone()
+            row = db.execute(
+                "SELECT * FROM conversations WHERE id = ? AND owner_id = ?", (ident, owner_id)
+            ).fetchone()
         if row is None:
             raise ValueError("La conversación no existe.")
         return dict(row)
 
-    def turns(self, ident):
-        self.conversation(ident)
+    def turns(self, ident, *, owner_id):
+        self.conversation(ident, owner_id=owner_id)
         with self.connect() as db:
             # Una petición interrumpida no bloquea para siempre la conversación.
             self._expire(db, ident)
@@ -119,9 +136,9 @@ class ChatStore:
             ("La respuesta se interrumpió. Puedes reintentar la pregunta.", ident, cutoff),
         )
 
-    def claim(self, ident, turn_id, question):
+    def claim(self, ident, turn_id, question, *, owner_id):
         """Reserva un turno, sin mantener transacciones abiertas durante llamadas de IA."""
-        self.conversation(ident)
+        self.conversation(ident, owner_id=owner_id)
         now, lease = datetime.now(UTC).isoformat(), secrets.token_hex(16)
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -160,12 +177,13 @@ class ChatStore:
             db.execute("UPDATE conversations SET updated_at=? WHERE id=?", (now, ident))
         return lease
 
-    def complete(self, turn_id, lease, result):
+    def complete(self, turn_id, lease, result, *, owner_id):
         payload = _json_safe(result)
         with self.connect() as db:
             changed = db.execute(
                 """UPDATE chat_turns SET status='complete', answer=?, sources=?, usage=?, model=?, mode=?
-                   WHERE id=? AND lease=? AND status='pending'""",
+                   WHERE id=? AND lease=? AND status='pending'
+                   AND conversation_id IN (SELECT id FROM conversations WHERE owner_id=?)""",
                 (
                     payload["answer"],
                     json.dumps(payload.get("sources", []), ensure_ascii=False, allow_nan=False),
@@ -174,6 +192,7 @@ class ChatStore:
                     payload.get("mode", ""),
                     turn_id,
                     lease,
+                    owner_id,
                 ),
             ).rowcount
             if not changed:
@@ -184,16 +203,17 @@ class ChatStore:
                 (datetime.now(UTC).isoformat(), turn_id),
             )
 
-    def fail(self, turn_id, lease, message):
+    def fail(self, turn_id, lease, message, *, owner_id):
         with self.connect() as db:
             db.execute(
-                "UPDATE chat_turns SET status='failed', error=? WHERE id=? AND lease=? AND status='pending'",
-                (message, turn_id, lease),
+                """UPDATE chat_turns SET status='failed', error=? WHERE id=? AND lease=? AND status='pending'
+                   AND conversation_id IN (SELECT id FROM conversations WHERE owner_id=?)""",
+                (message, turn_id, lease, owner_id),
             )
 
-    def history(self, ident):
+    def history(self, ident, *, owner_id):
         messages = []
-        for turn in self.turns(ident):
+        for turn in self.turns(ident, owner_id=owner_id):
             if turn["status"] == "complete":
                 messages.extend(
                     [
@@ -203,11 +223,11 @@ class ChatStore:
                 )
         return messages
 
-    def delete(self, ident):
-        self.conversation(ident)
+    def delete(self, ident, *, owner_id):
+        self.conversation(ident, owner_id=owner_id)
         with self.connect() as db:
             if db.execute(
                 "SELECT 1 FROM chat_turns WHERE conversation_id=? AND status='pending'", (ident,)
             ).fetchone():
                 raise ChatBusy("Espera a que termine la respuesta antes de eliminar la conversación.")
-            db.execute("DELETE FROM conversations WHERE id=?", (ident,))
+            db.execute("DELETE FROM conversations WHERE id=? AND owner_id=?", (ident, owner_id))

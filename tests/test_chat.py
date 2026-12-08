@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import Mock
 
 import pytest
+from auth_helpers import account, signed_in_client
 
 from umsa.chat import markdown_answer
 from umsa.chat_store import ChatBusy
@@ -22,7 +23,7 @@ def app(tmp_path, monkeypatch):
 
 @pytest.fixture
 def client(app):
-    return app.test_client()
+    return signed_in_client(app)
 
 
 @pytest.fixture
@@ -111,7 +112,7 @@ def test_ai_chat_runs_original_tools_and_renders_sources(client, app, monkeypatc
     assert "<strong>0.5224</strong>" in page.text
     assert 'href="#source-' in page.text and "Consulta utilizada" in page.text
     ident = url.split("/")[-1].split("#")[0]
-    stored = app.extensions["chat_store"].turns(ident)[0]
+    stored = app.extensions["chat_store"].turns(ident, owner_id=account(app)["id"])[0]
     assert stored["status"] == "complete" and stored["sources"][0]["rows"][0]["ROC-AUC"] == 0.5224
     assert stored["usage"]["total_tokens"] == 120
     export = client.get(f"/chat/{ident}/exportar")
@@ -135,9 +136,9 @@ def test_followups_keep_sources_and_survive_restart(client, app, sources, monkey
     restarted = create_app(
         {"TESTING": True, "DATA_DIR": app.config["DATA_DIR"], "SECRET_KEY": "test-session"}
     )
-    saved = restarted.extensions["chat_store"].turns(ident)
+    saved = restarted.extensions["chat_store"].turns(ident, owner_id=account(app)["id"])
     assert len(saved) == 2 and saved[1]["question"] == "¿Y el siguiente modelo?"
-    assert restarted.test_client().get(f"/chat/{ident}").status_code == 200
+    assert signed_in_client(restarted).get(f"/chat/{ident}").status_code == 200
     other = form(client, question="Nueva conversación")
     client.post("/chat", data=other)
     assert generate.call_args.args[4] == []
@@ -153,7 +154,7 @@ def test_local_evidence_mode_makes_no_external_calls(client, app, sources, monke
     data = form(client, mode="search", semantic="1", filename="46610.pdf")
     response = client.post("/chat", data=data)
     assert response.status_code == 303
-    saved = app.extensions["chat_store"].conversation(data["request_id"])
+    saved = app.extensions["chat_store"].conversation(data["request_id"], owner_id=account(app)["id"])
     assert saved["search_only"] == 1 and saved["semantic"] == 0 and saved["scope"] == "tesis"
     index.retrieve.assert_called_once_with(data["question"], "tesis", "46610.pdf")
     generate.assert_not_called()
@@ -165,7 +166,7 @@ def test_ai_unavailable_does_not_create_empty_conversations(client, app, monkeyp
     response = client.post("/chat", data=data)
     assert response.status_code == 503 and "modo de búsqueda local" in response.text
     assert data["question"] in response.text
-    assert app.extensions["chat_store"].conversations()[1] == 0
+    assert app.extensions["chat_store"].conversations(owner_id=account(app)["id"])[1] == 0
 
 
 def test_pdf_scope_and_semantic_settings_are_preserved(client, app, sources, monkeypatch):
@@ -189,7 +190,7 @@ def test_invalid_and_repeated_requests_do_not_call_the_model_twice(client, app, 
     assert client.post("/chat", data=data).status_code == 303
     assert client.post("/chat", data=data).status_code == 303
     assert generate.call_count == 1
-    assert len(app.extensions["chat_store"].turns(data["request_id"])) == 1
+    assert len(app.extensions["chat_store"].turns(data["request_id"], owner_id=account(app)["id"])) == 1
 
 
 def test_provider_failure_is_saved_and_can_be_retried(client, app, sources, monkeypatch):
@@ -204,10 +205,10 @@ def test_provider_failure_is_saved_and_can_be_retried(client, app, sources, monk
     response = client.post("/chat", data=data)
     assert response.status_code == 502 and "Reintentar pregunta" in response.text
     ident = data["request_id"]
-    assert app.extensions["chat_store"].turns(ident)[0]["status"] == "failed"
+    assert app.extensions["chat_store"].turns(ident, owner_id=account(app)["id"])[0]["status"] == "failed"
     assert client.post(f"/chat/{ident}/mensajes", data=data).status_code == 303
-    assert len(app.extensions["chat_store"].turns(ident)) == 1
-    assert app.extensions["chat_store"].turns(ident)[0]["status"] == "complete"
+    assert len(app.extensions["chat_store"].turns(ident, owner_id=account(app)["id"])) == 1
+    assert app.extensions["chat_store"].turns(ident, owner_id=account(app)["id"])[0]["status"] == "complete"
 
 
 def test_unexpected_failure_does_not_expose_secrets(client, app, monkeypatch):
@@ -242,7 +243,7 @@ def test_chat_delete_requires_confirmation_and_cascades(client, app, sources, mo
     client.post("/chat", data=data)
     ident = data["request_id"]
     assert client.get(f"/chat/{ident}/eliminar").status_code == 200
-    assert app.extensions["chat_store"].conversation(ident)
+    assert app.extensions["chat_store"].conversation(ident, owner_id=account(app)["id"])
     assert client.post(f"/chat/{ident}/eliminar").status_code == 400
     assert client.post(f"/chat/{ident}/eliminar", data=data).status_code == 303
     assert client.get(f"/chat/{ident}").status_code == 404
@@ -254,12 +255,12 @@ def test_chat_delete_requires_confirmation_and_cascades(client, app, sources, mo
 def test_concurrent_turns_are_serialized_and_expired_turns_can_retry(app):
     store = app.extensions["chat_store"]
     ident = secrets.token_hex(16)
-    store.create(ident, "Pregunta", "Todo", "", False, False)
+    store.create(ident, "Pregunta", "Todo", "", False, False, owner_id=account(app)["id"])
     turn_id = secrets.token_hex(16)
 
     def claim(_):
         try:
-            return store.claim(ident, turn_id, "Pregunta")
+            return store.claim(ident, turn_id, "Pregunta", owner_id=account(app)["id"])
         except ChatBusy:
             return None
 
@@ -267,27 +268,32 @@ def test_concurrent_turns_are_serialized_and_expired_turns_can_retry(app):
         leases = list(pool.map(claim, range(2)))
     assert sum(lease is not None for lease in leases) == 1
     with pytest.raises(ChatBusy):
-        store.claim(ident, secrets.token_hex(16), "Segunda pregunta")
+        store.claim(ident, secrets.token_hex(16), "Segunda pregunta", owner_id=account(app)["id"])
     with pytest.raises(ChatBusy):
-        store.delete(ident)
+        store.delete(ident, owner_id=account(app)["id"])
     with store.connect() as db:
         db.execute(
             "UPDATE chat_turns SET started_at=?", ((datetime.now(UTC) - timedelta(minutes=16)).isoformat(),)
         )
-    assert store.turns(ident)[0]["status"] == "failed"
-    lease = store.claim(ident, turn_id, "Pregunta")
+    assert store.turns(ident, owner_id=account(app)["id"])[0]["status"] == "failed"
+    lease = store.claim(ident, turn_id, "Pregunta", owner_id=account(app)["id"])
     with pytest.raises(ChatBusy):
-        store.complete(turn_id, next(value for value in leases if value), {"answer": "Respuesta tardía"})
-    store.complete(turn_id, lease, {"answer": "Respuesta vigente"})
-    assert store.turns(ident)[0]["answer"] == "Respuesta vigente"
+        store.complete(
+            turn_id,
+            next(value for value in leases if value),
+            {"answer": "Respuesta tardía"},
+            owner_id=account(app)["id"],
+        )
+    store.complete(turn_id, lease, {"answer": "Respuesta vigente"}, owner_id=account(app)["id"])
+    assert store.turns(ident, owner_id=account(app)["id"])[0]["answer"] == "Respuesta vigente"
 
 
 def test_other_conversation_cannot_reuse_a_turn_id(app):
     store = app.extensions["chat_store"]
     a, b, turn = (secrets.token_hex(16) for _ in range(3))
     for ident in (a, b):
-        store.create(ident, "Pregunta", "Todo", "", False, False)
-    lease = store.claim(a, turn, "Pregunta")
-    store.complete(turn, lease, {"answer": "Respuesta A"})
+        store.create(ident, "Pregunta", "Todo", "", False, False, owner_id=account(app)["id"])
+    lease = store.claim(a, turn, "Pregunta", owner_id=account(app)["id"])
+    store.complete(turn, lease, {"answer": "Respuesta A"}, owner_id=account(app)["id"])
     with pytest.raises(ChatBusy):
-        store.claim(b, turn, "Pregunta")
+        store.claim(b, turn, "Pregunta", owner_id=account(app)["id"])

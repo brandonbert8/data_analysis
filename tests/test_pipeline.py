@@ -1,4 +1,3 @@
-
 import numpy as np
 
 from umsa.audit import audit_document, audit_to_json, extract_keywords, read_pdf
@@ -86,11 +85,12 @@ def test_interpretable_model(corpus):
 
 def test_audit_store_roundtrip(tmp_path):
     store = AuditStore(tmp_path)
+    owner = store.auth.register("Estudiante", "pipeline@example.com", "una frase larga de prueba")["id"]
     ident = store.save_audit(
-        {"archivo": "demo.pdf", "puntaje": 68.5, "veredicto": "ACEPTABLE", "diagnosticos": []}
+        {"archivo": "demo.pdf", "puntaje": 68.5, "veredicto": "ACEPTABLE", "diagnosticos": []}, owner
     )
-    records = store.audits()
+    records = store.audits(owner)
     assert records[0]["id"] == ident
-    assert store.audit(ident)["puntaje"] == 68.5
-    store.delete_audit(ident)
-    assert store.audits() == []
+    assert store.audit(ident, owner)["puntaje"] == 68.5
+    store.delete_audit(ident, owner)
+    assert store.audits(owner) == []
