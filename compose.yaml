@@ -2,7 +2,7 @@ services:
   umsa:
     build: .
     ports:
-      - "127.0.0.1:8501:8501"
+      - "127.0.0.1:8000:8000"
     env_file:
       - path: .env
         required: false
