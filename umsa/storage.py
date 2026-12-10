@@ -115,6 +115,26 @@ class AuditStore:
             )
         return ident
 
+    def save_ai_suggestions(self, ident: str, suggestions: str, owner_id: str) -> None:
+        if not owner_id:
+            raise ValueError("El informe necesita un propietario.")
+        suggestions = str(suggestions).strip()
+        if not suggestions or len(suggestions) > 8000:
+            raise ValueError("Las sugerencias no son válidas.")
+        with self.connect() as db:
+            row = db.execute(
+                "SELECT payload FROM audits WHERE id = ? AND owner_id = ?",
+                (ident, owner_id),
+            ).fetchone()
+            if row is None:
+                raise ValueError("El informe no existe.")
+            payload = json.loads(row[0])
+            payload["ai_suggestions"] = suggestions
+            db.execute(
+                "UPDATE audits SET payload = ? WHERE id = ? AND owner_id = ?",
+                (json.dumps(payload, ensure_ascii=False), ident, owner_id),
+            )
+
     def audits(self, owner_id: str) -> list[dict]:
         with self.connect() as db:
             records = db.execute(
