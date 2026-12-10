@@ -117,11 +117,18 @@ Gunicorn se usa como servidor WSGI para despliegue; `python app.py` es la opció
 
 ## Docker
 
+En Azure, crea un registro DNS A que apunte tu dominio a la IP pública de la VM y permite TCP 80 y 443 en el grupo de seguridad de red y el firewall del sistema. Luego, dentro de una copia del proyecto:
+
 ```bash
-docker compose up --build
+cp .env.example .env
+# Edita .env: establece UMSA_DOMAIN y, si usarás el asistente, OPENROUTER_API_KEY.
+docker compose up --build -d
+docker compose ps
 ```
 
-Abrir <http://127.0.0.1:8000>. `compose.yaml` persiste informes y secreto en el volumen `umsa_data`. La imagen utiliza un usuario sin privilegios y Gunicorn; el endpoint de salud es `/salud`. Si utilizas un proxy, permite cargas de 51 MiB para contemplar el archivo de 50 MiB y el formulario, y un tiempo de espera de al menos 180 segundos.
+Caddy obtiene y renueva el certificado HTTPS automáticamente; abre `https://<UMSA_DOMAIN>`. La app no publica el puerto 8000 al exterior. El contenedor usa Gunicorn, un usuario sin privilegios, un sistema de archivos de solo lectura y el endpoint de salud `/salud`.
+
+Los volúmenes `umsa_data`, `caddy_data` y `caddy_config` conservan informes, sesiones y certificados al recrear los contenedores. `docker compose down` los mantiene; no uses `docker compose down -v` salvo que quieras borrar esos datos. En local, `UMSA_DOMAIN=localhost` sirve para abrir `https://localhost`; el certificado local de Caddy puede requerir una excepción del navegador.
 
 ## Verificaciones
 

@@ -7,6 +7,7 @@ __pycache__
 artifacts
 graphify-out
 .codebase-memory
+Caddyfile
 tests
 .streamlit/secrets.toml
 .env

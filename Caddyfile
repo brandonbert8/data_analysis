@@ -1,0 +1,4 @@
+{$UMSA_DOMAIN} {
+	encode zstd gzip
+	reverse_proxy umsa:8000
+}
