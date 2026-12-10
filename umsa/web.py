@@ -27,11 +27,12 @@ from flask import (
 )
 from pypdf.errors import PyPdfError
 from werkzeug.exceptions import HTTPException
+from werkzeug.middleware.proxy_fix import ProxyFix
 
 from umsa.audit import audit_document, audit_to_json
 from umsa.auth import auth, register_commands, require_account
 from umsa.auth_store import SESSION_LIFETIME
-from umsa.chat import chat
+from umsa.chat import chat, markdown_answer
 from umsa.chat_store import ChatStore
 from umsa.data import PDF_DIR, ROOT, SECTION_LABELS
 from umsa.product import (
@@ -43,6 +44,7 @@ from umsa.product import (
     score_components,
     similarity_index,
 )
+from umsa.rag import RAGError, load_settings, suggest_report_improvements
 from umsa.storage import AuditStore
 
 MAX_PDF_BYTES = 50 * 1024 * 1024
@@ -84,6 +86,8 @@ def create_app(config=None):
     )
     if config:
         app.config.update(config)
+    if os.environ.get("UMSA_TRUST_PROXY") == "1":
+        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
     store = AuditStore(app.config["DATA_DIR"])
     app.config["SECRET_KEY"] = app.config.get("SECRET_KEY") or _secret(store.root)
     app.extensions["audit_store"] = store
@@ -250,12 +254,11 @@ def create_app(config=None):
             pages=pages,
         )
 
-    @app.get("/informes/<ident>")
-    def report(ident):
-        record = record_or_404(ident)
+    def report_page(record, ai_error=None, ai_generated=False, status=200):
         audit = record["payload"]
         corpus, _ = reference()
         thesis_ids = dict(zip(corpus.archivo_pdf, corpus.id.astype(str), strict=True))
+        answer = audit.get("ai_suggestions", "")
         return render_template(
             "report.html",
             title=f"Informe · {audit['archivo']}",
@@ -265,7 +268,35 @@ def create_app(config=None):
             metrics=report_metrics(audit),
             components=score_components(audit),
             thesis_ids=thesis_ids,
-        )
+            ai_available=bool(load_settings().api_key),
+            ai_error=ai_error,
+            ai_generated=ai_generated,
+            ai_feedback=markdown_answer({"answer": answer, "sources": []}) if answer else None,
+        ), status
+
+    @app.get("/informes/<ident>")
+    def report(ident):
+        return report_page(record_or_404(ident))
+
+    @app.post("/informes/<ident>/sugerencias")
+    def report_suggestions(ident):
+        record = record_or_404(ident)
+        settings = load_settings()
+        if not settings.api_key:
+            return report_page(
+                record,
+                ai_error="El asistente IA todavía no está conectado en esta instalación.",
+                status=503,
+            )
+        try:
+            suggestions = suggest_report_improvements(record["payload"], settings)
+            store.save_ai_suggestions(ident, suggestions, g.user["id"])
+        except RAGError as exc:
+            return report_page(record, ai_error=str(exc), status=502)
+        except ValueError:
+            abort(404)
+        record["payload"]["ai_suggestions"] = suggestions
+        return report_page(record, ai_generated=True)
 
     @app.post("/informes/<ident>/revision")
     def review(ident):

@@ -1,4 +1,5 @@
 {% from 'macros.html' import icon, csrf %}
+{% set auth_page = active in ['auth.login', 'auth.register'] %}
 <!doctype html>
 <html lang="es">
 <head>
@@ -12,8 +13,9 @@
   {% if active == 'chat.home' %}<link rel="stylesheet" href="{{ url_for('static', filename='chat.css') }}"><script src="{{ url_for('static', filename='chat.js') }}" defer></script>{% endif %}
   <script src="{{ url_for('static', filename='app.js') }}" defer></script>
 </head>
-<body>
+<body class="{{ 'auth-body' if auth_page else '' }}">
   <a class="skip-link" href="#contenido">Saltar al contenido</a>
+  {% if not auth_page %}
   <aside class="sidebar">
     <a class="brand" href="{{ url_for('dashboard') }}"><span class="brand-symbol">{{ icon('layers', 25) }}</span><span>UMSA <strong>Auditor</strong><small>REVISIÓN ACADÉMICA</small></span></a>
     <div class="workspace-label">ESPACIO DE TRABAJO</div>
@@ -33,15 +35,27 @@
     {% endif %}
     <div class="sidebar-bottom"><span class="sidebar-seal">{{ icon('shield', 22) }}</span><p>Una segunda mirada.<br><strong>Tu criterio, siempre primero.</strong></p><small>Informática · UMSA</small></div>
   </aside>
-  <div class="app-shell">
+  {% endif %}
+  <div class="app-shell {{ 'auth-shell' if auth_page else '' }}">
+    {% if auth_page %}
+    <header class="auth-topbar">
+      <a class="brand auth-brand" href="{{ url_for('auth.login') }}"><span class="brand-symbol">{{ icon('layers', 25) }}</span><span>UMSA <strong>Auditor</strong><small>REVISIÓN ACADÉMICA</small></span></a>
+      <div class="auth-topbar-meta"><span>Informática · UMSA</span><span class="workspace-chip">{{ icon('shield', 16) }} Espacio privado</span></div>
+    </header>
+    {% else %}
     <header class="topbar"><span>Revisión documental <span class="topbar-slash">/</span> <strong>{{ {'dashboard': 'Vista general', 'new_audit': 'Nuevo análisis', 'history': 'Informes', 'library': 'Biblioteca', 'model': 'Modelo', 'chat.home': 'Asistente IA', 'auth.login': 'Iniciar sesión', 'auth.register': 'Crear cuenta'}.get(active, 'UMSA Auditor') }}</strong></span>
       {% if current_user %}<div class="account-menu"><span class="account-name">{{ current_user.name }}</span><form action="{{ url_for('auth.logout') }}" method="post" aria-label="Sesión">{{ csrf(csrf_token) }}<button class="button secondary" type="submit">Cerrar sesión</button></form></div>{% else %}<span class="workspace-chip">{{ icon('shield', 16) }} Espacio privado</span>{% endif %}
     </header>
-    <main>
+    {% endif %}
+    <main class="{{ 'auth-main' if auth_page else '' }}">
       {% with messages = get_flashed_messages() %}{% for message in messages %}<div class="notice success" role="status">{{ icon('check') }}{{ message }}</div>{% endfor %}{% endwith %}
       {% block content %}{% endblock %}
     </main>
+    {% if auth_page %}
+    <footer class="auth-footer"><span>UMSA Auditor · Revisión documental asistida</span><span>Tu criterio académico siempre va primero.</span></footer>
+    {% else %}
     <footer class="footer"><span>UMSA Auditor <span class="muted">· Revisión documental asistida</span></span><a href="{{ url_for('model') }}">Cómo interpretar los resultados</a></footer>
+    {% endif %}
   </div>
 </body>
 </html>
